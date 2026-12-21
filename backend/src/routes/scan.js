@@ -58,6 +58,7 @@ router.post('/', upload.single('image'), async (req, res) => {
 
     // Preprocess image with Sharp for better OCR — 1000px is sufficient for text recognition
     let processedBuffer = req.file.buffer;
+    let ocrOriginal = null;
     if (req.file.mimetype.startsWith('image/')) {
       processedBuffer = await sharp(req.file.buffer)
         .rotate() // Auto-orient from EXIF (critical for mobile photos)
@@ -69,10 +70,16 @@ router.post('/', upload.single('image'), async (req, res) => {
         .png() // PNG lossless for better OCR
         .toBuffer();
       console.log(`[scan] Image preprocessed: ${req.file.buffer.length} -> ${processedBuffer.length} bytes`);
+      // OCRia-nano does its own preprocessing: give it the upright colour photo
+      ocrOriginal = await sharp(req.file.buffer)
+        .rotate()
+        .resize(1600, 1600, { withoutEnlargement: true, fit: 'inside' })
+        .jpeg({ quality: 90 })
+        .toBuffer();
     }
 
     // Perform OCR
-    const ocrResult = await performOCR(processedBuffer);
+    const ocrResult = await performOCR(processedBuffer, { original: ocrOriginal });
 
     res.json({
       success: true,

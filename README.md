@@ -21,6 +21,7 @@ catégorisation analytique (nature + véhicule) → suivi des paiements carte sa
 
 - **Frontend** : React (Vite + Tailwind), PWA (service worker, push), pages lazy-loadées
 - **Backend** : Node/Express, Prisma + PostgreSQL, JWT (rôles user/admin)
+- **Lecture des tickets** : OCRia-nano via `@llamaindex/liteparse` (modèle téléchargé au démarrage), Tesseract en secours
 - **Déploiement** : Railway (NIXPACKS), auto-deploy sur push `main`
 - **Crons** : GitHub Actions → `POST /api/cron/daily` (6h UTC) et `/api/cron/reconcile` (toutes les heures à :20), auth header `x-cron-secret`
 
@@ -93,7 +94,7 @@ catégorisation analytique (nature + véhicule) → suivi des paiements carte sa
 `DATABASE_URL`, `JWT_SECRET`, `JWT_REFRESH_SECRET`, `CRON_SECRET`,
 `PENNYLANE_API_TOKEN` (fallback — la valeur dans Settings prime),
 `VAPID_PUBLIC_KEY`/`VAPID_PRIVATE_KEY`, `GOOGLE_CLIENT_ID`/`GOOGLE_CLIENT_SECRET`/`GOOGLE_REFRESH_TOKEN`,
-`DRIVE_SETUP_SECRET`, `FRONTEND_URL`.
+`DRIVE_SETUP_SECRET`, `FRONTEND_URL`, `OCR_ENGINE` (optionnel : `tesseract` pour forcer l'ancien moteur de lecture).
 
 Token Pennylane — scopes API v2 requis (un seul token lecture+écriture) :
 **Factures fournisseurs (L+É)** · **Transactions (L+É)** · **Comptes bancaires (L)**.

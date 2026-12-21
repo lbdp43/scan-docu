@@ -8,3 +8,6 @@ build/
 .DS_Store
 tmp/
 uploads/
+
+# Données de langue Tesseract téléchargées à l'exécution
+*.traineddata
