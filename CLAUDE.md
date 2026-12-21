@@ -38,6 +38,16 @@ incident Railway "image push" (déjà vu) — relancer (commit vide), pas un bug
 - `Date`/`amount` Pennylane : utiliser `Math.abs(Number(t.amount || t.currency_amount))` ;
   dates comparées en jours via timestamp du `YYYY-MM-DD`.
 - Le cron GitHub Actions tourne à :20 (horaire) et 6h UTC (quotidien + push).
+- **Lecture des tickets (OCR)** : moteur **OCRia-nano** (paquet `@llamaindex/liteparse`),
+  Tesseract en secours. Le modèle (~106 Mo) est téléchargé depuis Hugging Face au démarrage
+  du conteneur (~10 s) : juste après un deploy, le 1er scan peut passer par Tesseract.
+  `OCR_ENGINE=tesseract` (variable Railway) force l'ancien moteur. Les règles qui trouvent
+  montant/date sont dans `src/services/ocr.js` → toute modif = un test dans `backend/test/ocr.test.js`.
+  Comparatif sur 40 vrais tickets (déc. 2026) : bon montant 93 % contre 58 % avec Tesseract.
+- ⚠️ **Licence OCRia-nano** : gratuite pour LBDP **tant que** l'entreprise reste sous
+  2 M$ de chiffre d'affaires sur l'année précédente **et** sous 2 M$ levés au total
+  (capital **ou emprunts**) — confirmé par Guillaume en déc. 2026. Si l'un des seuils est
+  dépassé : passer `OCR_ENGINE=tesseract` (ou PaddleOCR, Apache-2.0, 85 % au comparatif).
 
 ## Infra / comptes
 
@@ -78,6 +88,7 @@ incident Railway "image push" (déjà vu) — relancer (commit vide), pas un bug
 ## Tests
 
 ```bash
-cd backend && npm test   # node --test test/match.test.js — 14 tests (matching + assignJustified)
+cd backend && npm test   # match.test.js + ocr.test.js — 24 tests (matching, assignJustified, règles OCR)
 ```
-Toute régression du matching (ex. bug `bestExpense` null, double-justification) a son test.
+Toute régression du matching (ex. bug `bestExpense` null, double-justification) a son test,
+de même pour les règles OCR (ligne « total HT TVA TTC », tableau de TVA, date collée à l'heure…).

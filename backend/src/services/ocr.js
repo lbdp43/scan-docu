@@ -51,62 +51,46 @@ function detectType(text) {
 
 function extractAmount(text) {
   const amounts = [];
-
-  // Pattern 1: Amount with € symbol — "67,40 €" / "67.40€" / "67,40EUR"
-  const euroPattern = /(\d+[.,]\d{2})\s*(?:€|EUR|eur)/gi;
+  const DEC = /\d+[.,]\d{2}(?!\d)/g;
+  // Table rows (VAT breakdown, qty × unit price = total) carry 3+ amounts: never the total
+  const kept = text.split('\n').map((l) => ((l.match(DEC) || []).length >= 3 ? '' : l)).join('\n');
+  const push = (raw, priority, min = 0) => {
+    const val = parseFloat(raw.replace(',', '.'));
+    if (val > min && val < 10000) amounts.push({ val, priority });
+  };
   let match;
-  while ((match = euroPattern.exec(text)) !== null) {
-    const val = parseFloat(match[1].replace(',', '.'));
-    if (val > 0 && val < 10000) amounts.push({ val, priority: 1 });
-  }
-
-  // Pattern 2: "TOTAL" / "A PAYER" / "NET" / "TTC" / "CB" lines
-  const totalPattern = /(?:total|montant|net\s+a|ttc|a\s*payer|à\s*payer|carte|cb\s*[*:]?|reglement)\s*:?\s*(\d+[.,]\d{2})/gi;
-  while ((match = totalPattern.exec(text)) !== null) {
-    const val = parseFloat(match[1].replace(',', '.'));
-    if (val > 0 && val < 10000) amounts.push({ val, priority: 3 });
-  }
-
-  // Pattern 3: Amount at end of line (lower priority)
+  const euroPattern = /(\d+[.,]\d{2})\s*(?:€|EUR|eur)/gi;
+  while ((match = euroPattern.exec(kept)) !== null) push(match[1], 1);
+  const totalPattern = /(?:total|montant|net\s+a|ttc|a\s*payer|à\s*payer|carte|cb\s*[*:]?|reglement)[ \t]*:?[ \t]*\n?[ \t]*(\d+[.,]\d{2})/gi;
+  while ((match = totalPattern.exec(kept)) !== null) push(match[1], 3);
   const lineEndPattern = /(\d+[.,]\d{2})\s*$/gm;
-  while ((match = lineEndPattern.exec(text)) !== null) {
-    const val = parseFloat(match[1].replace(',', '.'));
-    if (val > 0.5 && val < 10000) amounts.push({ val, priority: 0 });
-  }
-
+  while ((match = lineEndPattern.exec(kept)) !== null) push(match[1], 0, 0.5);
   if (amounts.length === 0) return null;
 
-  // Prefer amounts from "TOTAL/CB" lines, then € amounts, then line-end
-  const bestPriority = Math.max(...amounts.map(a => a.priority));
-  const topAmounts = amounts.filter(a => a.priority === bestPriority);
-
-  // Return the largest amount at the best priority level (likely the total)
-  return Math.max(...topAmounts.map(a => a.val));
+  // The total is usually printed several times (TOTAL line, card line, card slip)
+  const count = {};
+  for (const m of text.match(DEC) || []) {
+    const v = parseFloat(m.replace(',', '.')).toFixed(2);
+    count[v] = (count[v] || 0) + 1;
+  }
+  const bestPriority = Math.max(...amounts.map((a) => a.priority));
+  const top = amounts.filter((a) => a.priority === bestPriority);
+  top.sort((a, b) => (count[b.val.toFixed(2)] || 0) - (count[a.val.toFixed(2)] || 0) || b.val - a.val);
+  return top[0].val;
 }
 
 function extractDate(text) {
-  // Pattern 1: DD/MM/YYYY or DD-MM-YYYY or DD.MM.YYYY
-  const fullDate = text.match(/(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4})/);
-  if (fullDate) {
-    const day = parseInt(fullDate[1]);
-    const month = parseInt(fullDate[2]);
-    const year = parseInt(fullDate[3]);
-    if (day >= 1 && day <= 31 && month >= 1 && month <= 12 && year >= 2020 && year <= 2030) {
-      return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
-    }
+  const valid = (d, m, y) => d >= 1 && d <= 31 && m >= 1 && m <= 12 && y >= 2020 && y <= 2030;
+  const iso = (d, m, y) => `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+  // First valid date, not just the first match ("08/12/2610:07" is a date glued to a time)
+  for (const mm of text.matchAll(/(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4})/g)) {
+    const [d, m, y] = [+mm[1], +mm[2], +mm[3]];
+    if (valid(d, m, y)) return iso(d, m, y);
   }
-
-  // Pattern 2: DD/MM/YY
-  const shortDate = text.match(/(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{2})(?!\d)/);
-  if (shortDate) {
-    const day = parseInt(shortDate[1]);
-    const month = parseInt(shortDate[2]);
-    const year = 2000 + parseInt(shortDate[3]);
-    if (day >= 1 && day <= 31 && month >= 1 && month <= 12 && year >= 2020 && year <= 2030) {
-      return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
-    }
+  for (const mm of text.matchAll(/(?<!\d)(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{2})(?!\d)/g)) {
+    const [d, m, y] = [+mm[1], +mm[2], 2000 + +mm[3]];
+    if (valid(d, m, y)) return iso(d, m, y);
   }
-
   // Pattern 3: French month names — "21 février 2026" / "21 fev 2026" / "21 fév. 2026"
   const monthMap = {
     jan: 1, fev: 2, fév: 2, mar: 3, avr: 4, mai: 5, juin: 6,
@@ -214,42 +198,39 @@ async function getWorker() {
   return workerInstance;
 }
 
-async function performOCR(imageBuffer) {
-  const startTime = Date.now();
-  const worker = await getWorker();
+// OCRia-nano (LiteParse) is the main engine, Tesseract the fallback. Its weights are free for
+// commercial use only while LBDP stays under $2M yearly revenue and $2M raised (equity + debt)
+// — see CLAUDE.md. OCR_ENGINE=tesseract forces the fallback.
+let ocriaParser = null;
+let ocriaLoading = null;
 
+function loadOcria() {
+  if (process.env.OCR_ENGINE === 'tesseract') return Promise.resolve(null);
+  if (ocriaParser) return Promise.resolve(ocriaParser);
+  if (!ocriaLoading) {
+    ocriaLoading = (async () => {
+      const { LiteParse, models } = require('@llamaindex/liteparse');
+      if (!models.list().some((m) => m.name === 'ocria-nano' && m.complete)) {
+        console.log('[ocr] Downloading OCRia-nano model…');
+        await models.pull('ocria-nano', { quiet: true });
+      }
+      ocriaParser = new LiteParse({ ocrBackend: 'ocria-nano', outputFormat: 'text', quiet: true, numWorkers: 1 });
+      console.log('[ocr] OCRia-nano ready');
+      return ocriaParser;
+    })().catch((err) => {
+      console.error('[ocr] OCRia-nano unavailable, using Tesseract:', err.message);
+      ocriaLoading = null; // retried on a later scan
+      return null;
+    });
+  }
+  return ocriaLoading;
+}
+
+async function readWithTesseract(imageBuffer) {
+  const worker = await getWorker();
   try {
     const { data } = await worker.recognize(imageBuffer);
-    const rawText = data.text;
-    const confidence = data.confidence;
-    const elapsed = Date.now() - startTime;
-
-    console.log(`[ocr] Done in ${elapsed}ms — confidence: ${confidence}%, text length: ${rawText.length}`);
-    console.log('[ocr] Raw text (first 500 chars):', rawText.substring(0, 500));
-
-    const typeDetection = detectType(rawText);
-
-    const extracted = {
-      amount: extractAmount(rawText),
-      date: extractDate(rawText),
-      merchant: extractMerchant(rawText),
-      type: typeDetection.type,
-      description: extractDescription(rawText),
-    };
-
-    console.log('[ocr] Extracted:', JSON.stringify(extracted));
-    console.log('[ocr] Type detection:', JSON.stringify(typeDetection));
-
-    return {
-      rawText,
-      extracted,
-      confidence,
-      typeDetection: {
-        type: typeDetection.type,
-        scores: typeDetection.scores,
-        matches: typeDetection.matches,
-      },
-    };
+    return { text: data.text, confidence: data.confidence };
   } catch (err) {
     // If worker fails, kill it so next call gets a fresh one
     try { await workerInstance?.terminate(); } catch {}
@@ -258,8 +239,62 @@ async function performOCR(imageBuffer) {
   }
 }
 
-// Pre-warm the Tesseract worker so the first scan request is instant
+// imageBuffer: preprocessed image for Tesseract. original: colour image for OCRia-nano,
+// which does its own preprocessing (a scan never waits for the model download).
+async function performOCR(imageBuffer, { original } = {}) {
+  const startTime = Date.now();
+  let rawText = null;
+  let confidence = null;
+  let engine = 'ocria-nano';
+
+  if (original && process.env.OCR_ENGINE !== 'tesseract') {
+    if (!ocriaParser) loadOcria();
+    else {
+      try {
+        rawText = (await ocriaParser.parse(original)).text;
+      } catch (err) {
+        console.error('[ocr] OCRia-nano failed, falling back to Tesseract:', err.message);
+      }
+    }
+  }
+  if (rawText == null) {
+    engine = 'tesseract';
+    ({ text: rawText, confidence } = await readWithTesseract(imageBuffer));
+  }
+
+  const elapsed = Date.now() - startTime;
+  console.log(`[ocr] ${engine} done in ${elapsed}ms — confidence: ${confidence != null ? `${confidence}%` : 'n/a'}, text length: ${rawText.length}`);
+  console.log('[ocr] Raw text (first 500 chars):', rawText.substring(0, 500));
+
+  const typeDetection = detectType(rawText);
+
+  const extracted = {
+    amount: extractAmount(rawText),
+    date: extractDate(rawText),
+    merchant: extractMerchant(rawText),
+    type: typeDetection.type,
+    description: extractDescription(rawText),
+  };
+
+  console.log('[ocr] Extracted:', JSON.stringify(extracted));
+  console.log('[ocr] Type detection:', JSON.stringify(typeDetection));
+
+  return {
+    rawText,
+    extracted,
+    confidence,
+    typeDetection: {
+      type: typeDetection.type,
+      scores: typeDetection.scores,
+      matches: typeDetection.matches,
+    },
+  };
+}
+
+// Load OCRia-nano at startup (downloads the model on a fresh container); pre-warm
+// Tesseract only when OCRia-nano is not available
 async function warmupWorker() {
+  if (await loadOcria()) return;
   try {
     console.log('[ocr] Pre-warming Tesseract worker…');
     await getWorker();
@@ -270,3 +305,4 @@ async function warmupWorker() {
 }
 
 module.exports = { performOCR, warmupWorker };
+module.exports._test = { extractAmount, extractDate, extractMerchant, detectType };
